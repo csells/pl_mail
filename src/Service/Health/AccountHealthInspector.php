@@ -75,8 +75,11 @@ final readonly class AccountHealthInspector
      * usually a dropped connection and three in a row is not. The count resets
      * on the first success, so this is "it is still failing", never "it failed
      * once, a while ago".
+     *
+     * Public because /healthz uses the same rule, so the probe an uptime
+     * monitor watches and the card a person reads never disagree.
      */
-    private const int SYNC_FAILURES_BEFORE_REPORTING = 3;
+    public const int SYNC_FAILURES_BEFORE_REPORTING = 3;
 
     public function __construct(
         private AccountRepository        $accounts,

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Repository\Mail\AccountRepository;
 use App\Repository\Monitoring\PostgresStatusRepository;
+use App\Service\Health\AccountHealthInspector;
 use App\Service\Monitoring\AdminMonitoringService;
 use App\Service\Monitoring\QueueMonitor;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -33,6 +35,12 @@ use Symfony\Component\Routing\Attribute\Route;
  * distinction an orchestrator acts on. Degraded-but-serving stays 200: a
  * backed-up queue means mail is late, not that the instance should be taken
  * out of rotation and restarted.
+ *
+ * `mail_sync` is also repeated at the top level as a word ("ok", "failing",
+ * "unknown"), because monitors that read one JSON field — not a nested
+ * boolean — need it there to tell "serving" from "serving, but no new mail is
+ * arriving". A mailbox whose password stopped working leaves every other
+ * check green while it fails every sync; this is the line that turns red.
  */
 final class HealthController extends AbstractController
 {
@@ -47,6 +55,7 @@ final class HealthController extends AbstractController
         private readonly PostgresStatusRepository $database,
         private readonly QueueMonitor           $queueMonitor,
         private readonly AdminMonitoringService $monitoring,
+        private readonly AccountRepository      $accounts,
     ) {}
 
     #[Route('/healthz', name: 'app_health', methods: ['GET'])]
@@ -65,12 +74,18 @@ final class HealthController extends AbstractController
             'database' => $database,
             'queue'    => $database ? $this->queueIsMoving() : null,
             'workers'  => $database ? $this->workersAreAlive() : null,
+            'mail_sync' => $database ? $this->mailIsSyncing() : null,
         ];
 
         return new JsonResponse(
             [
-                'status' => $database ? 'ok' : 'error',
-                'checks' => $checks,
+                'status'    => $database ? 'ok' : 'error',
+                'mail_sync' => match ($checks['mail_sync']) {
+                    true    => 'ok',
+                    false   => 'failing',
+                    default => 'unknown',
+                },
+                'checks'    => $checks,
             ],
             $database ? Response::HTTP_OK : Response::HTTP_SERVICE_UNAVAILABLE,
         );
@@ -93,6 +108,24 @@ final class HealthController extends AbstractController
             }
 
             return $pending < self::QUEUE_BACKLOG_THRESHOLD;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * False when some active mailbox has failed enough syncs in a row that its
+     * health card is showing — the threshold is the health page's own, so a
+     * dropped connection does not flip this and a refused password does.
+     *
+     * Null when the answer cannot be determined, as for the queue.
+     */
+    private function mailIsSyncing(): ?bool
+    {
+        try {
+            return !$this->accounts->hasActiveAccountFailingSync(
+                AccountHealthInspector::SYNC_FAILURES_BEFORE_REPORTING,
+            );
         } catch (\Throwable) {
             return null;
         }

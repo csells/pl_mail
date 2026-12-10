@@ -102,6 +102,25 @@ class AccountRepository extends ServiceEntityRepository
             ->getResult();
     }
 
+    /**
+     * Whether any active account has failed at least $threshold syncs in a row.
+     *
+     * The same test AccountHealthInspector::mailboxSync() applies to one
+     * account, asked of the whole install at once for /healthz. A yes/no, not
+     * a list: the probe is unauthenticated and must not say which mailbox.
+     */
+    public function hasActiveAccountFailingSync(int $threshold): bool
+    {
+        return false !== $this->getEntityManager()->getConnection()->fetchOne(
+            'SELECT 1 FROM account
+              WHERE is_active = true
+                AND last_sync_error IS NOT NULL
+                AND sync_failure_count >= :threshold
+              LIMIT 1',
+            ['threshold' => $threshold],
+        );
+    }
+
     public function countForUser(UserInterface $user): int
     {
         return $this->count(['usr' => $user]);

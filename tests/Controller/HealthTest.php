@@ -68,8 +68,9 @@ final class HealthTest extends WebTestCase
         $raw  = (string) $client->getResponse()->getContent();
         $body = json_decode($raw, true);
 
-        self::assertSame(['status', 'checks'], array_keys($body));
-        self::assertSame(['database', 'queue', 'workers'], array_keys($body['checks']));
+        self::assertSame(['status', 'mail_sync', 'checks'], array_keys($body));
+        self::assertContains($body['mail_sync'], ['ok', 'failing', 'unknown']);
+        self::assertSame(['database', 'queue', 'workers', 'mail_sync'], array_keys($body['checks']));
 
         foreach ($body['checks'] as $value) {
             self::assertTrue(
